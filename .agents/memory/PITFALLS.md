@@ -17,3 +17,4 @@
 - Panel bulk move/delete runs one request per object and is not atomic; an error partway through can leave earlier objects already moved or deleted. The panel's lazy image thumbnails fetch the authenticated object body because no resized-thumbnail endpoint exists.
 - Keep native table cells as `table-cell` on desktop; applying `display: flex` to an action `<td>` breaks column alignment. Put flex layout on a child container instead.
 - Header controls implemented with `<summary>` need explicit alignment and matching height when placed beside buttons; browser-native summary line boxes can shift their label vertically.
+- requirements.txt uses pip hash-checking when any entries have hashes; every pinned entry must carry artifact hashes. When adding dependencies, copy/regenerate hashes from poetry.lock or pip fails in the Docker build.
