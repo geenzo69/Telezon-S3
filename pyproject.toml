@@ -19,6 +19,7 @@ python-telegram-bot = "^21.6"
 python-multipart = "^0.0.17"
 pyrogram = "^2.0.106"
 tgcrypto = "^1.2.5"
+cryptography = "^51.0.0"
 
 
 [tool.poetry.group.dev.dependencies]

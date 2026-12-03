@@ -9,7 +9,14 @@ COLLECTION = "multipart_uploads"
 
 
 async def crud_create_multipart_upload(
-    db: AsyncIOMotorClient, bucket_name: str, path: str, content_type: str
+    db: AsyncIOMotorClient,
+    bucket_name: str,
+    path: str,
+    content_type: str,
+    encrypted: bool = False,
+    public_read: bool = False,
+    metadata: dict[str, str] | None = None,
+    tags: dict[str, str] | None = None,
 ) -> str:
     upload_id = uuid4().hex
     await db[DATABASE_NAME][COLLECTION].insert_one(
@@ -18,6 +25,10 @@ async def crud_create_multipart_upload(
             "bucket_name": bucket_name,
             "path": path,
             "content_type": content_type,
+            "encrypted": encrypted,
+            "public_read": public_read,
+            "metadata": metadata or {},
+            "tags": tags or {},
             "created_at": datetime.now(timezone.utc),
             "parts": [],
         }

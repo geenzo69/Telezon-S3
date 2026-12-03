@@ -30,6 +30,24 @@ The interactive API documentation is available through Swagger UI. You can acces
 http://localhost:8000/docs
 ```
 
+The admin storage panel is available at:
+
+```
+http://localhost:8000/panel
+```
+
+## File Encryption
+
+The admin panel can encrypt files during upload. S3 clients can request the same server-side encryption by sending `x-amz-server-side-encryption: AES256` when uploading an object or initiating a multipart upload. Downloads return the original file after decryption.
+
+Set `FILE_ENCRYPTION_KEY` in `.env` to enable encryption. Generate a key with:
+
+```bash
+python -c "import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"
+```
+
+Restart the service after setting the key. Keep it backed up and unchanged while encrypted files exist. The service does not store the key in MongoDB; losing it makes encrypted files unrecoverable. Existing objects remain unencrypted.
+
 ## Development Requirements
 
 - Python 3.12+

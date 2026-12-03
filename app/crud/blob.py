@@ -148,3 +148,12 @@ async def crud_update_blob_file_reference(
         {"bucket_name": bucket_name, "path": path},
         {"$set": {"file": file_reference}},
     )
+
+
+async def crud_update_blob_properties(
+    db: AsyncIOMotorClient, bucket_name: str, path: str, properties: dict
+):
+    await db[DATABASE_NAME][COLLECTION].update_one(
+        {"bucket_name": bucket_name, "path": path},
+        {"$set": {**properties, "updated_at": datetime.now(timezone.utc)}},
+    )

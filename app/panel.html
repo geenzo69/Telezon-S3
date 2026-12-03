@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<title>Telezon S3 · Storage</title>
+		<link rel="stylesheet" href="/panel-assets/panel.css">
+	</head>
+	<body>
+		<main id="login-page" class="login-page">
+			<section class="login-box" aria-labelledby="login-heading">
+				<div class="brand"><span class="brand-mark" aria-hidden="true">T</span><span class="brand-name">Telezon S3</span></div>
+				<h1 id="login-heading">Sign in</h1>
+				<form id="login-form">
+					<div class="field"><label for="username">Username</label><input id="username" name="username" autocomplete="username" required></div>
+					<div class="field"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required></div>
+					<button class="primary wide" type="submit">Sign in</button>
+					<p id="login-status" class="status" role="status"></p>
+				</form>
+			</section>
+		</main>
+
+		<div id="panel" hidden>
+			<header class="topbar">
+				<div class="topbar-actions">
+					<button id="toggle-sidebar" class="secondary icon-button" type="button" aria-label="Toggle buckets" aria-expanded="false"><i data-lucide="menu"></i></button>
+					<div class="brand"><span class="brand-mark" aria-hidden="true">T</span><span class="brand-name">Telezon S3</span></div>
+				</div>
+				<div class="topbar-actions"><span id="current-user"></span><button id="theme-toggle" class="secondary icon-button" type="button" aria-label="Switch color theme" title="Switch color theme"><i data-lucide="moon"></i></button><button id="logout" class="secondary" type="button">Sign out</button></div>
+			</header>
+			<div class="workspace">
+				<aside class="sidebar" aria-label="Buckets">
+					<h2 class="sidebar-heading"><span>Buckets</span><span id="bucket-total">0</span></h2>
+					<form id="new-bucket-form" class="new-bucket"><input id="new-bucket-name" aria-label="New bucket name" placeholder="New bucket" required minlength="3" maxlength="63"><button class="primary" type="submit" aria-label="Create bucket"><i data-lucide="plus"></i></button></form>
+					<nav id="bucket-list" class="bucket-list"></nav>
+				</aside>
+				<main class="main-content" id="main-content">
+					<section class="content-heading">
+						<div><h1 id="selected-bucket">Select a bucket</h1><p id="bucket-description">Select a bucket to browse its objects.</p></div>
+						<div class="heading-actions">
+							<details id="bucket-settings" class="settings-menu"><summary class="secondary"><i data-lucide="settings"></i><span>Settings</span></summary><div class="menu-popover"><button id="open-bucket-details" type="button"><i data-lucide="info"></i><span>Bucket details</span></button><button id="copy-bucket-name" type="button"><i data-lucide="copy"></i><span>Copy bucket name</span></button><span class="menu-divider"></span><button id="delete-bucket" class="danger" type="button"><i data-lucide="trash-2"></i><span>Delete bucket</span></button></div></details>
+							<button id="refresh-bucket" class="secondary icon-button" type="button" aria-label="Refresh bucket" title="Refresh bucket"><i data-lucide="refresh-cw"></i></button>
+							<button id="open-folder" class="secondary" type="button" disabled><i data-lucide="folder-plus"></i><span>New folder</span></button>
+							<button id="open-upload" class="primary" type="button" disabled><i data-lucide="upload"></i><span>Upload</span></button>
+						</div>
+					</section>
+					<nav id="breadcrumbs" class="breadcrumbs" aria-label="Breadcrumbs"></nav>
+					<section class="toolbar" aria-label="Filter objects">
+						<div class="toolbar-main"><form id="search-form" class="search-form"><input id="prefix-filter" class="search-input" placeholder="Filter this folder" aria-label="Filter this folder"><button class="secondary" type="submit">Filter</button></form><label class="sr-only" for="mobile-sort">Sort objects</label><select id="mobile-sort" class="mobile-sort" aria-label="Sort objects"><option value="name:1">Name A–Z</option><option value="name:-1">Name Z–A</option><option value="size:1">Smallest first</option><option value="size:-1">Largest first</option><option value="updated_at:-1">Newest first</option><option value="updated_at:1">Oldest first</option></select><span id="object-count" class="object-count">No bucket selected</span></div>
+					</section>
+					<div id="selection-toolbar" class="selection-toolbar" hidden><span id="selection-count" class="selection-count">0 selected</span><button id="bulk-download" class="secondary" type="button">Download</button><button id="bulk-move" class="secondary" type="button">Move</button><button id="bulk-delete" class="danger" type="button">Delete</button><button id="clear-selection" class="secondary" type="button">Clear</button></div>
+					<div id="drop-zone" class="drop-zone" hidden><strong>Drop files to upload</strong><span>or</span><button id="choose-files" class="folder-link" type="button">browse files</button></div>
+					<div class="table-wrap"><table><thead><tr><th><input id="select-visible" class="select-box" type="checkbox" aria-label="Select all visible files"></th><th aria-sort="ascending"><button class="sort-button" type="button" data-sort="name" aria-pressed="true">Name <span class="sort-indicator">↑</span></button></th><th aria-sort="none"><button class="sort-button" type="button" data-sort="size" aria-pressed="false">Size <span class="sort-indicator"></span></button></th><th aria-sort="none"><button class="sort-button" type="button" data-sort="updated_at" aria-pressed="false">Updated <span class="sort-indicator"></span></button></th><th>Access</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="object-list"><tr><td colspan="6" class="empty-state">Select a bucket to browse its objects.</td></tr></tbody></table></div>
+					<p id="panel-status" class="status" role="status"></p>
+				</main>
+			</div>
+		</div>
+
+		<dialog id="upload-dialog"><form id="upload-form" class="dialog-content"><div class="dialog-heading"><h2>Upload objects</h2><button class="secondary close-button" type="button" data-close="upload-dialog" aria-label="Close">×</button></div><div class="field"><label for="object-file">Files</label><input id="object-file" class="file-input" type="file" multiple required></div><div class="field"><label for="object-key">Object key</label><input id="object-key" class="key-input" required></div><label class="checkbox-row"><input id="encrypt-file" type="checkbox"><span class="checkbox-copy"><span>Encrypt objects</span><small id="encryption-note">AES-256-GCM encryption before upload.</small></span></label><div id="upload-progress" class="upload-progress" hidden><progress id="upload-progress-bar" max="100" value="0"></progress><span id="upload-progress-label"></span></div><p id="upload-status" class="status" role="status"></p><div class="dialog-actions"><button class="secondary" type="button" data-close="upload-dialog">Cancel</button><button id="submit-upload" class="primary" type="submit">Upload</button></div></form></dialog>
+		<dialog id="folder-dialog"><form id="folder-form" class="dialog-content"><div class="dialog-heading"><h2>Create folder</h2><button class="secondary close-button" type="button" data-close="folder-dialog" aria-label="Close">×</button></div><div class="field"><label for="folder-name">Folder name</label><input id="folder-name" required></div><p id="folder-status" class="status" role="status"></p><div class="dialog-actions"><button class="secondary" type="button" data-close="folder-dialog">Cancel</button><button id="submit-folder" class="primary" type="submit">Create folder</button></div></form></dialog>
+		<dialog id="properties-dialog"><form id="properties-form" class="dialog-content"><div class="dialog-heading"><h2>Object properties</h2><button class="secondary close-button" type="button" data-close="properties-dialog" aria-label="Close">×</button></div><div class="field"><label for="object-access">Read access</label><select id="object-access"><option value="private">Private</option><option value="public-read">Public read</option></select></div><div class="field"><span class="field-title">Metadata</span><div class="pair-heading" aria-hidden="true"><span>Key</span><span>Value</span><span></span></div><div id="object-metadata" class="pair-list" aria-label="Object metadata"></div><button id="add-metadata" class="secondary add-pair" type="button">Add metadata</button></div><div class="field"><span class="field-title">Tags</span><div class="pair-heading" aria-hidden="true"><span>Key</span><span>Value</span><span></span></div><div id="object-tags" class="pair-list" aria-label="Object tags"></div><button id="add-tag" class="secondary add-pair" type="button">Add tag</button></div><p id="properties-status" class="status" role="status"></p><div class="dialog-actions"><button class="secondary" type="button" data-close="properties-dialog">Cancel</button><button id="save-properties" class="primary" type="submit">Save changes</button></div></form></dialog>
+		<dialog id="transfer-dialog"><form id="transfer-form" class="dialog-content"><div class="dialog-heading"><h2 id="transfer-title">Copy object</h2><button class="secondary close-button" type="button" data-close="transfer-dialog" aria-label="Close">×</button></div><div class="field"><label for="destination-bucket">Destination bucket</label><select id="destination-bucket" required></select></div><div class="field"><label id="destination-key-label" for="destination-key">Destination object key</label><input id="destination-key" required></div><p id="transfer-status" class="status" role="status"></p><div class="dialog-actions"><button class="secondary" type="button" data-close="transfer-dialog">Cancel</button><button id="submit-transfer" class="primary" type="submit">Copy</button></div></form></dialog>
+		<dialog id="bucket-details-dialog"><div class="dialog-content"><div class="dialog-heading"><h2>Bucket details</h2><button class="secondary close-button" type="button" data-close="bucket-details-dialog" aria-label="Close">×</button></div><dl class="bucket-details"><dt>Name</dt><dd id="detail-bucket-name"></dd><dt>Owner</dt><dd id="detail-bucket-owner"></dd><dt>Created</dt><dd id="detail-bucket-created"></dd><dt>Stored size</dt><dd id="detail-bucket-size"></dd></dl><div class="dialog-actions"><button class="secondary" type="button" data-close="bucket-details-dialog">Close</button></div></div></dialog>
+
+		<script src="https://unpkg.com/lucide@1.86.0/dist/umd/lucide.js"></script>
+		<script src="/panel-assets/panel.js" defer></script>
+	</body>
+</html>

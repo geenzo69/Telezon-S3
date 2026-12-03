@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.models.bucket import BucketBase
 from app.models.db_model import DateTimeModelMixin
@@ -17,6 +17,10 @@ class BlobBase(BaseModel):
     file: str = ""
     content_type: str = ""
     size: int = 0
+    encrypted: bool = False
+    public_read: bool = False
+    metadata: dict[str, str] = Field(default_factory=dict)
+    tags: dict[str, str] = Field(default_factory=dict)
 
 
 class BlobInDb(BlobBase, DateTimeModelMixin):

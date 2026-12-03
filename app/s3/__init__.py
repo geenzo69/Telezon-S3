@@ -2,9 +2,10 @@ import base64
 import hashlib
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
-from urllib.parse import unquote
+from urllib.parse import parse_qsl, unquote
 
 from fastapi import APIRouter, Depends, Query
+from cryptography.exceptions import InvalidTag
 from motor.motor_asyncio import AsyncIOMotorClient
 from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
@@ -14,6 +15,7 @@ from app.crud.blob import (
     crud_get_blob_by_key,
     crud_list_blobs_by_prefix,
     crud_update_blob_file_reference,
+    crud_update_blob_properties,
     crud_upsert_s3_blob,
 )
 from app.crud.bucket import (
@@ -34,6 +36,12 @@ from app.models.blob import BlobInDb
 from app.models.bucket import BucketInCreate
 from app.s3.utils import aws_sig_verify, get_request_user
 from app.storage import storage
+from app.util.object_encryption import (
+    EncryptionKeyError,
+    decrypt_object,
+    encrypt_object,
+    get_encryption_key,
+)
 
 router = APIRouter(tags=["S3"])
 S3_XMLNS = "http://s3.amazonaws.com/doc/2006-03-01/"
@@ -56,6 +64,171 @@ def s3_error(code: str, message: str, status_code: int, resource: str) -> Respon
     ET.SubElement(root, "Resource").text = resource
 
     return xml_response(root, status_code)
+
+
+def get_requested_encryption(request: Request):
+    algorithm = request.headers.get("x-amz-server-side-encryption")
+
+    if algorithm is None:
+        return False, None
+
+    if algorithm != "AES256":
+        return False, s3_error(
+            "InvalidArgument",
+            "Only AES256 server-side encryption is supported",
+            400,
+            request.url.path,
+        )
+
+    try:
+        get_encryption_key()
+    except EncryptionKeyError:
+        return False, s3_error(
+            "InvalidRequest",
+            "Server-side encryption is not configured",
+            400,
+            request.url.path,
+        )
+
+    return True, None
+
+
+def get_request_metadata(request: Request) -> dict[str, str]:
+    return {
+        name.removeprefix("x-amz-meta-").lower(): value
+        for name, value in request.headers.items()
+        if name.startswith("x-amz-meta-")
+    }
+
+
+def get_request_tags(request: Request):
+    try:
+        tags = dict(
+            parse_qsl(
+                request.headers.get("x-amz-tagging", ""),
+                keep_blank_values=True,
+                strict_parsing=True,
+            )
+        )
+    except ValueError:
+        return None, s3_error(
+            "InvalidTag", "The object tags are invalid", 400, request.url.path
+        )
+
+    if len(tags) > 10 or any(not key for key in tags):
+        return None, s3_error(
+            "InvalidTag",
+            "An object can have at most 10 non-empty tags",
+            400,
+            request.url.path,
+        )
+
+    return tags, None
+
+
+def object_tagging_response(tags: dict[str, str]) -> Response:
+    root = ET.Element("Tagging", xmlns=S3_XMLNS)
+    tag_set = ET.SubElement(root, "TagSet")
+
+    for key, value in (tags or {}).items():
+        item = ET.SubElement(tag_set, "Tag")
+        ET.SubElement(item, "Key").text = key
+        ET.SubElement(item, "Value").text = value
+
+    return xml_response(root)
+
+
+def parse_object_tagging(body: bytes, request: Request):
+    try:
+        root = ET.fromstring(body)
+    except ET.ParseError:
+        return None, s3_error(
+            "MalformedXML", "The tagging XML is malformed", 400, request.url.path
+        )
+
+    tags = {}
+
+    for item in root.findall(".//{*}Tag"):
+        key = item.findtext("{*}Key", "")
+        value = item.findtext("{*}Value", "")
+
+        if not key or key in tags:
+            return None, s3_error(
+                "InvalidTag",
+                "Tag keys must be unique and non-empty",
+                400,
+                request.url.path,
+            )
+
+        tags[key] = value
+
+    if len(tags) > 10:
+        return None, s3_error(
+            "InvalidTag", "An object can have at most 10 tags", 400, request.url.path
+        )
+
+    return tags, None
+
+
+async def get_authorized_object(db, bucket_name: str, path: str, request: Request):
+    bucket = await crud_get_bucket_by_name(db, bucket_name)
+
+    if not bucket:
+        return None, s3_error(
+            "NoSuchBucket", "The specified bucket does not exist", 404, request.url.path
+        )
+
+    blob = await crud_get_blob_by_key(db, bucket_name, path)
+
+    if not blob:
+        return None, s3_error(
+            "NoSuchKey", "The specified key does not exist", 404, request.url.path
+        )
+
+    user = await get_request_user(db, request)
+    if user and await aws_sig_verify(user, request):
+        if user.username == bucket.owner.username:
+            return blob, None
+
+    if blob.public_read:
+        return blob, None
+
+    return None, s3_error("AccessDenied", "Access Denied", 403, request.url.path)
+
+
+def get_requested_acl(request: Request):
+    acl = request.headers.get("x-amz-acl", "private")
+
+    if acl not in {"private", "public-read"}:
+        return None, s3_error(
+            "InvalidArgument",
+            "Only private and public-read object permissions are supported",
+            400,
+            request.url.path,
+        )
+
+    return acl == "public-read", None
+
+
+def validate_object_metadata(metadata: dict[str, str], request: Request):
+    size = sum(
+        len(key.encode("utf-8")) + len(value.encode("utf-8"))
+        for key, value in metadata.items()
+    )
+
+    if size > 2048:
+        return s3_error(
+            "InvalidArgument", "Object metadata exceeds 2 KB", 400, request.url.path
+        )
+
+    if any(
+        not key or "\r" in value or "\n" in value for key, value in metadata.items()
+    ):
+        return s3_error(
+            "InvalidArgument", "Object metadata is invalid", 400, request.url.path
+        )
+
+    return None
 
 
 def format_timestamp(value: datetime) -> str:
@@ -326,6 +499,23 @@ async def upload_file(
     if error:
         return error
 
+    if "tagging" in request.query_params:
+        blob = await crud_get_blob_by_key(db, bucket_name, path)
+
+        if not blob:
+            return s3_error(
+                "NoSuchKey", "The specified key does not exist", 404, request.url.path
+            )
+
+        tags, tagging_error = parse_object_tagging(await request.body(), request)
+
+        if tagging_error:
+            return tagging_error
+
+        await crud_update_blob_properties(db, bucket_name, path, {"tags": tags})
+
+        return Response(status_code=200)
+
     upload_id = request.query_params.get("uploadId")
     part_number = request.query_params.get("partNumber")
 
@@ -389,6 +579,11 @@ async def upload_file(
                 "NoSuchKey", "The specified key does not exist", 404, copy_source
             )
 
+        requested_encryption, encryption_error = get_requested_encryption(request)
+
+        if encryption_error:
+            return encryption_error
+
         source_file, file_reference = await storage.get_file_with_reference(
             source_blob.file
         )
@@ -399,12 +594,79 @@ async def upload_file(
             )
 
         body = source_file.read()
+
+        if source_blob.encrypted:
+            try:
+                body = decrypt_object(body, source[0], source[1])
+            except EncryptionKeyError:
+                return s3_error(
+                    "InvalidRequest",
+                    "The key for this encrypted object is unavailable",
+                    500,
+                    request.url.path,
+                )
+            except (InvalidTag, ValueError):
+                return s3_error(
+                    "InternalError",
+                    "The encrypted object could not be authenticated",
+                    500,
+                    request.url.path,
+                )
+
         content_type = source_blob.content_type
+        encrypted = (
+            requested_encryption
+            if request.headers.get("x-amz-server-side-encryption")
+            else source_blob.encrypted
+        )
+        metadata = source_blob.metadata
+        tags = source_blob.tags
+        public_read = source_blob.public_read
+
+        if request.headers.get("x-amz-metadata-directive", "COPY") == "REPLACE":
+            metadata = get_request_metadata(request)
+            metadata_error = validate_object_metadata(metadata, request)
+
+            if metadata_error:
+                return metadata_error
+
+        if request.headers.get("x-amz-tagging-directive", "COPY") == "REPLACE":
+            tags, tagging_error = get_request_tags(request)
+
+            if tagging_error:
+                return tagging_error
+
+        public_read, acl_error = get_requested_acl(request)
+
+        if acl_error:
+            return acl_error
     else:
         body = await request.body()
         content_type = request.headers.get("content-type", "application/octet-stream")
+        encrypted, encryption_error = get_requested_encryption(request)
 
-    file_id = await storage.put_file(body, path)
+        if encryption_error:
+            return encryption_error
+
+        metadata = get_request_metadata(request)
+        metadata_error = validate_object_metadata(metadata, request)
+
+        if metadata_error:
+            return metadata_error
+
+        tags, tagging_error = get_request_tags(request)
+
+        if tagging_error:
+            return tagging_error
+
+        public_read, acl_error = get_requested_acl(request)
+
+        if acl_error:
+            return acl_error
+
+    stored_body = encrypt_object(body, bucket_name, path) if encrypted else body
+
+    file_id = await storage.put_file(stored_body, path)
     etag = hashlib.md5(body, usedforsecurity=False).hexdigest()
     blob = BlobInDb(
         path=path,
@@ -413,6 +675,10 @@ async def upload_file(
         content_type=content_type,
         size=len(body),
         etag=etag,
+        encrypted=encrypted,
+        public_read=public_read,
+        metadata=metadata,
+        tags=tags,
     )
     await crud_upsert_s3_blob(db, blob)
 
@@ -420,10 +686,19 @@ async def upload_file(
         root = ET.Element("CopyObjectResult", xmlns=S3_XMLNS)
         ET.SubElement(root, "LastModified").text = format_timestamp(blob.updated_at)
         ET.SubElement(root, "ETag").text = f'"{etag}"'
+        response = xml_response(root)
 
-        return xml_response(root)
+        if encrypted:
+            response.headers["x-amz-server-side-encryption"] = "AES256"
 
-    return Response(status_code=200, headers={"ETag": f'"{etag}"'})
+        return response
+
+    headers = {"ETag": f'"{etag}"'}
+
+    if encrypted:
+        headers["x-amz-server-side-encryption"] = "AES256"
+
+    return Response(status_code=200, headers=headers)
 
 
 @router.get("/{bucket_name}/{path:path}")
@@ -433,14 +708,14 @@ async def download_file(
     path: str,
     db: AsyncIOMotorClient = Depends(get_database),
 ):
-    _, error = await get_authorized_bucket(db, bucket_name, request)
-
-    if error:
-        return error
-
     upload_id = request.query_params.get("uploadId")
 
     if upload_id:
+        _, error = await get_authorized_bucket(db, bucket_name, request)
+
+        if error:
+            return error
+
         upload = await crud_get_multipart_upload(db, bucket_name, path, upload_id)
 
         if not upload:
@@ -474,12 +749,13 @@ async def download_file(
 
         return xml_response(root)
 
-    blob = await crud_get_blob_by_key(db, bucket_name, path)
+    blob, error = await get_authorized_object(db, bucket_name, path, request)
 
-    if not blob:
-        return s3_error(
-            "NoSuchKey", "The specified key does not exist", 404, request.url.path
-        )
+    if error:
+        return error
+
+    if "tagging" in request.query_params:
+        return object_tagging_response(blob.tags)
 
     result_file, file_reference = await storage.get_file_with_reference(blob.file)
 
@@ -487,6 +763,25 @@ async def download_file(
         await crud_update_blob_file_reference(db, bucket_name, path, file_reference)
 
     body = result_file.read()
+
+    if blob.encrypted:
+        try:
+            body = decrypt_object(body, bucket_name, path)
+        except EncryptionKeyError:
+            return s3_error(
+                "InvalidRequest",
+                "The key for this encrypted object is unavailable",
+                500,
+                request.url.path,
+            )
+        except (InvalidTag, ValueError):
+            return s3_error(
+                "InternalError",
+                "The encrypted object could not be authenticated",
+                500,
+                request.url.path,
+            )
+
     headers = {
         "Content-Length": str(len(body)),
         "Last-Modified": blob.updated_at.strftime("%a, %d %b %Y %H:%M:%S GMT"),
@@ -495,6 +790,12 @@ async def download_file(
 
     if blob.etag:
         headers["ETag"] = f'"{blob.etag}"'
+
+    if blob.encrypted:
+        headers["x-amz-server-side-encryption"] = "AES256"
+
+    for name, value in blob.metadata.items():
+        headers[f"x-amz-meta-{name}"] = value
 
     byte_range = request.headers.get("range")
 
@@ -556,15 +857,10 @@ async def check_file(
     path: str,
     db: AsyncIOMotorClient = Depends(get_database),
 ):
-    _, error = await get_authorized_bucket(db, bucket_name, request)
+    blob, error = await get_authorized_object(db, bucket_name, path, request)
 
     if error:
         return Response(status_code=error.status_code)
-
-    blob = await crud_get_blob_by_key(db, bucket_name, path)
-
-    if not blob:
-        return Response(status_code=404)
 
     headers = {
         "Content-Length": str(blob.size),
@@ -577,6 +873,12 @@ async def check_file(
 
     if blob.etag:
         headers["ETag"] = f'"{blob.etag}"'
+
+    if blob.encrypted:
+        headers["x-amz-server-side-encryption"] = "AES256"
+
+    for name, value in blob.metadata.items():
+        headers[f"x-amz-meta-{name}"] = value
 
     return Response(status_code=200, headers=headers)
 
@@ -610,6 +912,18 @@ async def delete_object(
 
         return Response(status_code=204)
 
+    if "tagging" in request.query_params:
+        blob = await crud_get_blob_by_key(db, bucket_name, path)
+
+        if not blob:
+            return s3_error(
+                "NoSuchKey", "The specified key does not exist", 404, request.url.path
+            )
+
+        await crud_update_blob_properties(db, bucket_name, path, {"tags": {}})
+
+        return Response(status_code=204)
+
     await crud_delete_blob_by_key(db, bucket_name, path)
 
     return Response(status_code=204)
@@ -630,18 +944,47 @@ async def multipart_upload(
     upload_id = request.query_params.get("uploadId")
 
     if not upload_id and "uploads" in request.query_params:
+        encrypted, encryption_error = get_requested_encryption(request)
+
+        if encryption_error:
+            return encryption_error
+
+        public_read, acl_error = get_requested_acl(request)
+
+        if acl_error:
+            return acl_error
+
+        metadata = get_request_metadata(request)
+        metadata_error = validate_object_metadata(metadata, request)
+
+        if metadata_error:
+            return metadata_error
+
+        tags, tagging_error = get_request_tags(request)
+
+        if tagging_error:
+            return tagging_error
+
         upload_id = await crud_create_multipart_upload(
             db,
             bucket_name,
             path,
             request.headers.get("content-type", "application/octet-stream"),
+            encrypted,
+            public_read,
+            metadata,
+            tags,
         )
         root = ET.Element("InitiateMultipartUploadResult", xmlns=S3_XMLNS)
         ET.SubElement(root, "Bucket").text = bucket_name
         ET.SubElement(root, "Key").text = path
         ET.SubElement(root, "UploadId").text = upload_id
+        response = xml_response(root)
 
-        return xml_response(root)
+        if encrypted:
+            response.headers["x-amz-server-side-encryption"] = "AES256"
+
+        return response
 
     if not upload_id:
         return s3_error(
@@ -712,7 +1055,21 @@ async def multipart_upload(
         body.extend(part_file.read())
 
     content = bytes(body)
-    file_id = await storage.put_file(content, path)
+    encrypted = upload.get("encrypted", False)
+
+    try:
+        stored_content = (
+            encrypt_object(content, bucket_name, path) if encrypted else content
+        )
+    except EncryptionKeyError:
+        return s3_error(
+            "InvalidRequest",
+            "Server-side encryption is not configured",
+            500,
+            request.url.path,
+        )
+
+    file_id = await storage.put_file(stored_content, path)
     multipart_digest = b"".join(bytes.fromhex(part["etag"]) for part in requested_parts)
     etag = (
         hashlib.md5(multipart_digest, usedforsecurity=False).hexdigest()
@@ -725,6 +1082,10 @@ async def multipart_upload(
         content_type=upload.get("content_type", "application/octet-stream"),
         size=len(content),
         etag=etag,
+        encrypted=encrypted,
+        public_read=upload.get("public_read", False),
+        metadata=upload.get("metadata", {}),
+        tags=upload.get("tags", {}),
     )
     await crud_upsert_s3_blob(db, blob)
     await crud_delete_multipart_upload(db, upload_id, bucket_name)
@@ -733,8 +1094,12 @@ async def multipart_upload(
     ET.SubElement(root, "Bucket").text = bucket_name
     ET.SubElement(root, "Key").text = path
     ET.SubElement(root, "ETag").text = f'"{etag}"'
+    response = xml_response(root)
 
-    return xml_response(root)
+    if encrypted:
+        response.headers["x-amz-server-side-encryption"] = "AES256"
+
+    return response
 
 
 @router.post("/{bucket_name}")

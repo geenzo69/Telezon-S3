@@ -13,6 +13,7 @@ PROJECT_NAME = os.getenv("PROJECT_NAME")
 PORT = int(os.getenv("PORT"))
 
 SECRET_KEY = os.getenv("SECRET_KEY")
+FILE_ENCRYPTION_KEY = os.getenv("FILE_ENCRYPTION_KEY", "")
 
 MONGO_HOST = os.getenv("MONGO_HOST")
 MONGO_PORT = os.getenv("MONGO_PORT")
