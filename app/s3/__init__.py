@@ -13,6 +13,7 @@ from app.crud.blob import (
     crud_delete_blob_by_key,
     crud_get_blob_by_key,
     crud_list_blobs_by_prefix,
+    crud_update_blob_file_reference,
     crud_upsert_s3_blob,
 )
 from app.crud.bucket import (
@@ -187,6 +188,7 @@ async def delete_bucket(
     return Response(status_code=204)
 
 
+@router.get("/{bucket_name}/")
 @router.get("/{bucket_name}")
 async def list_objects(
     request: Request,
@@ -202,6 +204,11 @@ async def list_objects(
 
     if error:
         return error
+
+    if "location" in request.query_params:
+        root = ET.Element("LocationConstraint", xmlns=S3_XMLNS)
+
+        return xml_response(root)
 
     if "uploads" in request.query_params:
         uploads = await crud_list_multipart_uploads(db, bucket_name)
@@ -382,7 +389,15 @@ async def upload_file(
                 "NoSuchKey", "The specified key does not exist", 404, copy_source
             )
 
-        source_file = await storage.get_file(source_blob.file)
+        source_file, file_reference = await storage.get_file_with_reference(
+            source_blob.file
+        )
+
+        if file_reference != source_blob.file:
+            await crud_update_blob_file_reference(
+                db, source[0], source[1], file_reference
+            )
+
         body = source_file.read()
         content_type = source_blob.content_type
     else:
@@ -466,7 +481,11 @@ async def download_file(
             "NoSuchKey", "The specified key does not exist", 404, request.url.path
         )
 
-    result_file = await storage.get_file(blob.file)
+    result_file, file_reference = await storage.get_file_with_reference(blob.file)
+
+    if file_reference != blob.file:
+        await crud_update_blob_file_reference(db, bucket_name, path, file_reference)
+
     body = result_file.read()
     headers = {
         "Content-Length": str(len(body)),

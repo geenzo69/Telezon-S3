@@ -139,3 +139,12 @@ async def crud_delete_blob_by_key(
     )
 
     return result.deleted_count > 0
+
+
+async def crud_update_blob_file_reference(
+    db: AsyncIOMotorClient, bucket_name: str, path: str, file_reference: str
+):
+    await db[DATABASE_NAME][COLLECTION].update_one(
+        {"bucket_name": bucket_name, "path": path},
+        {"$set": {"file": file_reference}},
+    )

@@ -7,3 +7,6 @@ class Storage(ABC):
 
     async def get_file(self, file_id: str):
         pass
+
+    async def get_file_with_reference(self, file_id: str):
+        return await self.get_file(file_id), file_id

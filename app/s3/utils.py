@@ -32,7 +32,9 @@ async def aws_sig_verify(user: UserInDb, request: Request):
     body = await request.body()
     headers = dict(**request.headers)
     headers["X-Amz-Date"] = headers.get("x-amz-date", "")
-    path = str(request.url).replace(str(request.base_url), "/")
+    path = request.scope.get("raw_path", request.url.path.encode("ascii")).decode(
+        "ascii"
+    )
     credential = request.query_params.get("X-Amz-Credential", "")
 
     if not credential:
