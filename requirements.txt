@@ -183,9 +183,6 @@ mdurl==0.1.2 ; python_version >= "3.12" and python_version < "4.0" \
 motor==3.6.0 ; python_version >= "3.12" and python_version < "4.0" \
     --hash=sha256:0ef7f520213e852bf0eac306adf631aabe849227d8aec900a2612512fb9c5b8d \
     --hash=sha256:9f07ed96f1754963d4386944e1b52d403a5350c687edc60da487d66f98dbf894
-passlib[bcrypt]==1.7.4 ; python_version >= "3.12" and python_version < "4.0" \
-    --hash=sha256:aa6bca462b8d8bda89c70b382f0c298a20b5560af6cbfa2dce410c0a2fb669f1 \
-    --hash=sha256:defd50f72b65c5402ab2c573830a6978e5f202ad0d984793c8dde2c4152ebe04
 pyaes==1.6.1 ; python_version >= "3.12" and python_version < "4.0" \
     --hash=sha256:02c1b1405c38d3c370b085fb952dd8bea3fadcee6411ad99f312cc129c536d8f
 pydantic-core==2.23.4 ; python_version >= "3.12" and python_version < "4.0" \

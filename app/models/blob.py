@@ -21,6 +21,7 @@ class BlobBase(BaseModel):
 
 class BlobInDb(BlobBase, DateTimeModelMixin):
     bucket_name: str = ""
+    etag: str = ""
 
 
 class Blob(BlobBase, DateTimeModelMixin):

@@ -35,5 +35,5 @@ app.add_middleware(
 app.add_exception_handler(HTTPException, http_error_handler)
 app.add_exception_handler(HTTP_422_UNPROCESSABLE_ENTITY, http_422_error_handler)
 
-app.include_router(s3_router)
 app.include_router(api_router)
+app.include_router(s3_router)

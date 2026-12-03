@@ -95,6 +95,32 @@ async def crud_get_bucket_by_name(db: AsyncIOMotorClient, name: str) -> Bucket:
         return Bucket(**row)
 
 
+async def crud_get_buckets_by_owner(
+    db: AsyncIOMotorClient, owner_username: str
+) -> List[Bucket]:
+    return await crud_get_all_buckets(
+        db, BucketFilterParams(owner_username=owner_username, limit=1000)
+    )
+
+
+async def crud_delete_empty_bucket(db: AsyncIOMotorClient, name: str) -> str:
+    bucket = await db[DATABASE_NAME][COLLECTION].find_one({"name": name})
+
+    if not bucket:
+        return "missing"
+
+    has_blobs = await db[DATABASE_NAME]["blobs"].find_one(
+        {"bucket_name": name}, {"_id": 1}
+    )
+
+    if has_blobs:
+        return "not_empty"
+
+    await db[DATABASE_NAME][COLLECTION].delete_one({"name": name})
+
+    return "deleted"
+
+
 async def crud_create_bucket(
     db: AsyncIOMotorClient, bucket: BucketInCreate, current_user: User
 ) -> BucketInDb:

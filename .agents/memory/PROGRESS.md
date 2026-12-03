@@ -1,0 +1,8 @@
+# Progress
+
+- 2026-12-03: Audited S3 route coverage against the AWS S3 API catalog and implemented a common data-plane subset: bucket list/create/head/delete; ListObjectsV2; object put/get/head/delete/copy; DeleteObjects; multipart initiate/upload/list-parts/list-uploads/complete/abort. Object keys support nested paths. SigV4 failures are denied. Object responses include ETag, length, last-modified, and single-range GET support.
+- Verification: Ruff check/format and Python bytecode compilation passed. HTTP/database integration was not run because the environment lacks the `motor` package and a configured MongoDB/Telegram backend.
+- 2026-12-03: Git history showed the auth route and `/api/auth/login` token URL have been unchanged since the existing implementation. The newly added S3 catch-all POST route could intercept login because S3 was mounted first; reordered router registration so `/api` routes take precedence.
+- Remaining scope: bucket configuration, versioning, ACL/policy, and other advanced S3 APIs; multipart pagination and large-object storage limits also remain.
+- 2026-12-03: Replaced Passlib hashing with direct `bcrypt` hash/check calls; removed Passlib and refreshed Poetry lock/exported requirements. Existing Passlib bcrypt hashes were verified with the new checker. The S3 `GET /` list-buckets operation uses AWS SigV4; OAuth bearer authorization in Swagger applies to `/api/v1` administration routes, not S3 requests.
+- 2026-12-03: Added `.github/workflows/docker-publish.yml` to build on pushes, publish branch/tag/SHA images to GHCR using `GITHUB_TOKEN`, and build without publishing on pull requests.

@@ -1,14 +1,51 @@
+from typing import Optional
+
+from app.crud.user import crud_get_user_by_access_key_id
 from starlette.requests import Request
 
-from app.models.bucket import Bucket
-from app.s3.awssig import AWSSigV4Verifier, InvalidSignatureError
+from app.models.user import UserInDb
+from app.s3.awssig import AWSSigV4Verifier
 
 
-async def aws_sig_verify(bucket: Bucket, request: Request):
+async def get_request_user(db, request: Request) -> Optional[UserInDb]:
+    credential = request.query_params.get("X-Amz-Credential", "")
+
+    if not credential:
+        authorization = request.headers.get("authorization", "")
+
+        for parameter in authorization.removeprefix("AWS4-HMAC-SHA256 ").split(","):
+            key, separator, value = parameter.strip().partition("=")
+
+            if separator and key == "Credential":
+                credential = value
+                break
+
+    access_key_id = credential.split("/", 1)[0]
+
+    if not access_key_id:
+        return None
+
+    return await crud_get_user_by_access_key_id(db, access_key_id)
+
+
+async def aws_sig_verify(user: UserInDb, request: Request):
     body = await request.body()
     headers = dict(**request.headers)
-    headers["X-Amz-Date"] = headers.get("x-amz-date", "")
     path = str(request.url).replace(str(request.base_url), "/")
+    credential = request.query_params.get("X-Amz-Credential", "")
+
+    if not credential:
+        authorization = headers.get("authorization", "")
+
+        for parameter in authorization.removeprefix("AWS4-HMAC-SHA256 ").split(","):
+            key, separator, value = parameter.strip().partition("=")
+
+            if separator and key == "Credential":
+                credential = value
+                break
+
+    credential_parts = credential.split("/")
+    region = credential_parts[2] if len(credential_parts) > 2 else "us-east-1"
 
     v = AWSSigV4Verifier(
         request_method=request.method,
@@ -16,15 +53,13 @@ async def aws_sig_verify(bucket: Bucket, request: Request):
         query_string=str(request.query_params),
         headers=headers,
         body=body,
-        region="us-east-1",
+        region=region,
         service="s3",
-        key_mapping={bucket.owner.access_key_id: bucket.owner.secret_key},
+        key_mapping={user.access_key_id: user.secret_key},
         timestamp_mismatch=None,
     )
     try:
         v.verify()
         return True
-    except InvalidSignatureError as e:
-        print("Invalid signature: %s", e)
-    except Exception as e:
-        print("Unable to verify request: %s", e)
+    except Exception:
+        return False

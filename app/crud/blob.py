@@ -1,5 +1,8 @@
 from typing import List
 
+from datetime import datetime, timezone
+from re import escape
+
 from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorClient
 
@@ -78,3 +81,61 @@ async def crud_create_blob(
         data_blob.updated_at = updated_at
 
     return data_blob
+
+
+async def crud_get_blob_by_key(
+    db: AsyncIOMotorClient, bucket_name: str, path: str
+) -> BlobInDb:
+    row = await db[DATABASE_NAME][COLLECTION].find_one(
+        {"bucket_name": bucket_name, "path": path}
+    )
+
+    if row:
+        return BlobInDb(**row)
+
+
+async def crud_list_blobs_by_prefix(
+    db: AsyncIOMotorClient,
+    bucket_name: str,
+    prefix: str = "",
+    start_after: str = "",
+    limit: int = 1000,
+) -> List[BlobInDb]:
+    query = {"bucket_name": bucket_name, "path": {"$regex": "^" + escape(prefix)}}
+
+    if start_after:
+        query["path"]["$gt"] = start_after
+
+    cursor = db[DATABASE_NAME][COLLECTION].find(query).sort("path", 1).limit(limit)
+    blobs = []
+
+    async for row in cursor:
+        blobs.append(BlobInDb(**row))
+
+    return blobs
+
+
+async def crud_upsert_s3_blob(db: AsyncIOMotorClient, blob: BlobInDb) -> BlobInDb:
+    now = datetime.now(timezone.utc)
+    data = blob.model_dump(exclude={"created_at", "updated_at"})
+    await db[DATABASE_NAME][COLLECTION].update_one(
+        {"bucket_name": blob.bucket_name, "path": blob.path},
+        {
+            "$set": {**data, "updated_at": now},
+            "$setOnInsert": {"created_at": now},
+        },
+        upsert=True,
+    )
+    blob.updated_at = now
+
+    return blob
+
+
+async def crud_delete_blob_by_key(
+    db: AsyncIOMotorClient, bucket_name: str, path: str
+) -> bool:
+    result = await db[DATABASE_NAME][COLLECTION].delete_one(
+        {"bucket_name": bucket_name, "path": path}
+    )
+
+    return result.deleted_count > 0
